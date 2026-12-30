@@ -1,10 +1,21 @@
 # Auswertung Pufferspeicher – nach /config/packages/ kopieren (Anleitung: README.md)
 #
 # Alles, was du anpassen musst, ist mit "ANPASSEN" markiert:
-#   1. die 6 Fühler   2. der Außenfühler   3. das Gesamtvolumen
+#   1. die 6 Fühler (der am Rücklauf steht ganz oben)   2. der Außenfühler   3. das Gesamtvolumen (3 Stellen)
 #   4. nur bei anderen Grenzen als 35/85 °C: t_min/t_max und kWh je Prozent
 
 sensor:
+  # Rücklauffühler: Der unterste Fühler (Puffer 2 unten) springt oft, weil dort
+  # Rücklaufwasser einströmt. Er wird über 60 Minuten geglättet.
+  - platform: statistics
+    name: Puffer 2 unten geglättet
+    unique_id: puffer_2_unten_geglaettet
+    entity_id: sensor.puffer_2_unten  # ANPASSEN: dein Fühler unten am Rücklauf
+    state_characteristic: average_linear
+    sampling_size: 5000
+    max_age:
+      minutes: 60
+
   # Mittlere Temperatur aller 6 Fühler
   - platform: group
     name: Puffer Mitteltemperatur
@@ -13,13 +24,13 @@ sensor:
     device_class: temperature
     state_class: measurement
     unit_of_measurement: "°C"
-    entities:  # ANPASSEN: deine 6 Fühler
+    entities:  # ANPASSEN: deine Fühler, der sechste steht oben
       - sensor.puffer_1_oben
       - sensor.puffer_1_mitte
       - sensor.puffer_1_unten
       - sensor.puffer_2_oben
       - sensor.puffer_2_mitte
-      - sensor.puffer_2_unten
+      - sensor.puffer_2_unten_geglattet  # so lassen, der Fühler steht oben
 
   # Außentemperatur, Mittel der letzten 24 Stunden
   - platform: statistics
@@ -115,6 +126,7 @@ template:
   # Laden/Entladen anhand der Wendepunkte:
   # Fällt die Wärmemenge 8 kWh unter den Höchststand, begann die Entladung am Höchststand.
   # Steigt sie 8 kWh über den Tiefststand, begann die Ladung am Tiefststand.
+  # Der Fühler am Rücklauf (Puffer 2 unten) zählt bei der Erkennung nicht mit.
   # Beginn und Ende werden rückwirkend auf den Wendepunkt gelegt.
   - triggers:
       - trigger: time_pattern
@@ -124,6 +136,14 @@ template:
       p: sensor.puffer_phase
       kwh: "{{ states('sensor.puffer_warmemenge') | float(none) }}"
       prozent: "{{ states('sensor.puffer_ladestand') | float(none) }}"
+      # Wärme ohne den Fühler am Rücklauf, nur für die Erkennung
+      # ANPASSEN: 2000 = Gesamtvolumen in Litern
+      signal: >
+        {% set f = (state_attr('sensor.puffer_mitteltemperatur', 'entity_id') or [])
+           | reject('eq', 'sensor.puffer_2_unten_geglattet') | map('states') | list %}
+        {{ (f | map('float') | sum * 2000 / 6 * 0.001163) | round(2)
+           if kwh is not none and f | count == 5 and f | select('is_number') | list | count == 5 else none }}
+      w_signal: "{{ state_attr(p, 'wendepunkt_signal') }}"
       phase: "{{ states(p) if states(p) in ['Laden', 'Entladen'] else 'Entladen' }}"
       w_kwh: "{{ state_attr(p, 'wendepunkt_kwh') }}"
       w_zeit: "{{ state_attr(p, 'wendepunkt_zeit') }}"
@@ -133,10 +153,10 @@ template:
       b_prozent: "{{ state_attr(p, 'beginn_prozent') }}"
       # Abstand vom Wendepunkt, positiv = Gegenrichtung
       abstand: >
-        {{ none if kwh is none or w_kwh is none
-           else (w_kwh - kwh if phase == 'Laden' else kwh - w_kwh) }}
+        {{ none if signal is none or w_signal is none
+           else (w_signal - signal if phase == 'Laden' else signal - w_signal) }}
       wechsel: "{{ abstand is not none and abstand >= schwelle }}"
-      neu: "{{ kwh is not none and (abstand is none or abstand < 0 or wechsel) }}"
+      neu: "{{ signal is not none and (abstand is none or abstand < 0 or wechsel) }}"
       # erster Abschnitt nach der Installation ist unvollständig und zählt nicht
       fertig: "{{ wechsel and b_zeit is not none }}"
     sensor:
@@ -145,6 +165,7 @@ template:
         icon: "{{ 'mdi:fire' if this.state == 'Laden' else 'mdi:radiator' }}"
         state: "{{ ('Entladen' if phase == 'Laden' else 'Laden') if wechsel else phase }}"
         attributes:
+          wendepunkt_signal: "{{ signal if neu else w_signal }}"
           wendepunkt_kwh: "{{ kwh if neu else w_kwh }}"
           wendepunkt_zeit: "{{ now().timestamp() if neu else w_zeit }}"
           wendepunkt_prozent: "{{ prozent if neu else w_prozent }}"
@@ -215,7 +236,7 @@ template:
       # Prozentpunkte je Stunde
       tempo: >
         {% if dauer >= 3 and verbraucht >= 5 or dauer >= 12 and verbraucht > 0 %}{{ verbraucht / dauer }}
-        {% elif letzte_kwh > 0 and letzte_h > 0 %}{{ letzte_kwh / letzte_h / kwh_je_prozent }}
+        {% elif letzte_kwh > 0 and letzte_h >= 3 %}{{ letzte_kwh / letzte_h / kwh_je_prozent }}
         {% else %}0{% endif %}
       stunden: >
         {{ ([ladestand - reserve, 0] | max) / tempo

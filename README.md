@@ -69,7 +69,7 @@ tank2_bottom: sensor.puffer_2_unten
      packages: !include_dir_named packages
    ```
 2. Neben der `configuration.yaml` den Ordner `packages` anlegen und `beispiele/puffer_auswertung.yaml` hineinkopieren.
-3. In der Datei alle mit **ANPASSEN** markierten Stellen ändern: Fühler, Außenfühler, Gesamtvolumen und bei Bedarf die Temperaturgrenzen.
+3. In der Datei alle mit **ANPASSEN** markierten Stellen ändern: Fühler, Außenfühler, Gesamtvolumen und bei Bedarf die Temperaturgrenzen. Der unterste Fühler am Rücklauf (Puffer 2 unten) wird ganz oben in der Datei eingetragen, weil er geglättet wird.
 4. **Entwicklerwerkzeuge/Werkzeuge → YAML → Konfiguration prüfen**, dann neu starten.
 5. Für die Kalendereinträge die Integration **Lokaler Kalender** mit dem Namen `Heizprotokoll` anlegen. Ohne Kalender läuft alles andere trotzdem.
 
@@ -133,7 +133,8 @@ Neues Dashboard anlegen, **Stift → ⋮ → Raw-Konfigurationseditor** öffnen,
 - **Ladestand:** Jeder Fühler zählt zwischen `t_min` (0 %) und `t_max` (100 %), angezeigt wird der Mittelwert aller sechs.
 - **Wärmemenge:** mittlere Temperatur × Liter × 0,001163 kWh.
 - **Laden und Entladen** werden an den Wendepunkten der Wärmemenge erkannt: Ändert sie sich um 8 kWh in die Gegenrichtung, beginnt eine neue Phase, rückwirkend ab dem Wendepunkt.
-- **Prognose:** Tempo der laufenden Entladung, am Anfang das der letzten.
+- **Fühler am Rücklauf:** Puffer 2 unten springt oft, weil dort Rücklaufwasser einströmt. Er wird über 60 Minuten geglättet und zählt bei der Erkennung von Laden und Entladen nicht mit. Der Ladestand der Karte zeigt die direkten Messwerte und kann deshalb leicht vom Sensor abweichen.
+- **Prognose:** Tempo der laufenden Entladung, am Anfang das der letzten, wenn diese mindestens 3 Stunden gedauert hat.
 
 ## Grenzen
 
