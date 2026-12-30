@@ -1,0 +1,94 @@
+# Neues Dashboard -> Stift -> ⋮ -> Raw-Konfigurationseditor -> alles ersetzen
+# Fühlernamen anpassen (sensor.puffer_... und sensor.aussentemperatur)
+views:
+  - title: Täglich
+    path: taeglich
+    icon: mdi:calendar-today
+    cards:
+      - type: entities
+        title: Aktuell
+        entities:
+          - sensor.puffer_ladestand
+          - sensor.puffer_geladen_heute
+          - sensor.puffer_entnommen_heute
+          - sensor.puffer_phase
+          - sensor.puffer_phase_seit
+          - sensor.puffer_letzte_ladung
+          - sensor.puffer_letzte_ladedauer
+          - sensor.puffer_letzte_entladung
+          - sensor.puffer_letzte_entladedauer
+          - sensor.puffer_aussentemperatur_24h
+      - type: statistics-graph
+        title: Geladen und entnommen je Tag
+        chart_type: bar
+        period: day
+        days_to_show: 30
+        stat_types:
+          - change
+        entities:
+          - entity: sensor.puffer_entnommen
+            name: Entnommen
+          - entity: sensor.puffer_geladen
+            name: Geladen
+      - type: statistics-graph
+        title: Außentemperatur
+        chart_type: line
+        period: day
+        days_to_show: 30
+        stat_types:
+          - mean
+        entities:
+          - entity: sensor.aussentemperatur
+            name: Außen
+      - type: statistics-graph
+        title: Verbrauch je Gradtag (niedriger ist besser)
+        chart_type: line
+        period: day
+        days_to_show: 30
+        stat_types:
+          - mean
+        entities:
+          - entity: sensor.puffer_verbrauch_je_gradtag
+            name: kWh je Gradtag
+      - type: history-graph
+        title: Ladestand und Phase, letzte 3 Tage
+        hours_to_show: 72
+        entities:
+          - sensor.puffer_phase
+          - sensor.puffer_ladestand
+  - title: Monatlich
+    path: monatlich
+    icon: mdi:calendar-month
+    cards:
+      - type: statistics-graph
+        title: Geladen und entnommen je Monat
+        chart_type: bar
+        period: month
+        days_to_show: 730
+        stat_types:
+          - change
+        entities:
+          - entity: sensor.puffer_entnommen
+            name: Entnommen
+          - entity: sensor.puffer_geladen
+            name: Geladen
+      - type: statistics-graph
+        title: Außentemperatur je Monat
+        chart_type: line
+        period: month
+        days_to_show: 730
+        stat_types:
+          - mean
+        entities:
+          - entity: sensor.aussentemperatur
+            name: Außen
+      - type: statistics-graph
+        title: Verbrauch je Gradtag je Monat
+        chart_type: line
+        period: month
+        days_to_show: 730
+        stat_types:
+          - mean
+        entities:
+          - entity: sensor.puffer_verbrauch_je_gradtag
+            name: kWh je Gradtag

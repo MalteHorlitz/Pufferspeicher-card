@@ -1,0 +1,109 @@
+# Neues Dashboard -> Stift -> ⋮ -> Raw-Konfigurationseditor -> alles ersetzen
+# Fühlernamen anpassen (sensor.puffer_... und sensor.aussentemperatur)
+views:
+  - title: Heizung
+    path: heizung
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Heizung
+            icon: mdi:fire
+          - type: custom:pufferspeicher-card
+            title: Pufferspeicher
+            tank1_name: Puffer 1
+            tank1_top: sensor.puffer_1_oben
+            tank1_mid: sensor.puffer_1_mitte
+            tank1_bottom: sensor.puffer_1_unten
+            tank2_name: Puffer 2
+            tank2_top: sensor.puffer_2_oben
+            tank2_mid: sensor.puffer_2_mitte
+            tank2_bottom: sensor.puffer_2_unten
+            volume: 1000
+            t_min: 35
+            t_max: 85
+            swap: true
+            dark: true
+      - type: grid
+        cards:
+          - type: heading
+            heading: Gesamter Puffer
+            icon: mdi:chart-line
+          - type: custom:puffer-verlauf-card
+            title: Ladestand, 24 Stunden
+            entity: sensor.puffer_ladestand
+            hours: 24
+            grid_options:
+              columns: full
+          - type: statistics-graph
+            title: Energie je Stunde
+            chart_type: bar
+            period: hour
+            days_to_show: 1
+            stat_types:
+              - change
+            grid_options:
+              columns: full
+            entities:
+              - entity: sensor.puffer_entnommen
+                name: Entnommen
+              - entity: sensor.puffer_geladen
+                name: Geladen
+      - type: grid
+        cards:
+          - type: heading
+            heading: Aktuell
+            icon: mdi:information-outline
+          - type: tile
+            entity: sensor.puffer_nachladen
+            name: Nachladen
+          - type: tile
+            entity: sensor.puffer_nachladen_uhrzeit
+            name: Voraussichtlich
+          - type: tile
+            entity: input_number.puffer_reserve
+            name: Nachladen ab Ladestand
+            grid_options:
+              columns: full
+            features:
+              - type: numeric-input
+                style: buttons
+          - type: tile
+            entity: sensor.puffer_phase
+            name: Phase
+          - type: tile
+            entity: sensor.puffer_phase_seit
+            name: Seit
+          - type: tile
+            entity: sensor.puffer_geladen_heute
+            name: Heute rein
+            icon: mdi:fire
+          - type: tile
+            entity: sensor.puffer_entnommen_heute
+            name: Heute raus
+            icon: mdi:radiator
+          - type: tile
+            entity: sensor.aussentemperatur
+            name: Außen
+          - type: tile
+            entity: sensor.puffer_letzte_ladedauer
+            name: Ladedauer
+          - type: tile
+            entity: sensor.puffer_letzte_entladedauer
+            name: Entladedauer
+          - type: statistics-graph
+            title: Letzte 7 Tage
+            chart_type: bar
+            period: day
+            days_to_show: 7
+            stat_types:
+              - change
+            grid_options:
+              columns: full
+            entities:
+              - entity: sensor.puffer_entnommen
+                name: Entnommen
+              - entity: sensor.puffer_geladen
+                name: Geladen

@@ -1,0 +1,317 @@
+# Auswertung Pufferspeicher – nach /config/packages/ kopieren (Anleitung: README.md)
+#
+# Alles, was du anpassen musst, ist mit "ANPASSEN" markiert:
+#   1. die 6 Fühler   2. der Außenfühler   3. das Gesamtvolumen
+#   4. nur bei anderen Grenzen als 35/85 °C: t_min/t_max und kWh je Prozent
+
+sensor:
+  # Mittlere Temperatur aller 6 Fühler
+  - platform: group
+    name: Puffer Mitteltemperatur
+    unique_id: puffer_mitteltemperatur
+    type: mean
+    device_class: temperature
+    state_class: measurement
+    unit_of_measurement: "°C"
+    entities:  # ANPASSEN: deine 6 Fühler
+      - sensor.puffer_1_oben
+      - sensor.puffer_1_mitte
+      - sensor.puffer_1_unten
+      - sensor.puffer_2_oben
+      - sensor.puffer_2_mitte
+      - sensor.puffer_2_unten
+
+  # Außentemperatur, Mittel der letzten 24 Stunden
+  - platform: statistics
+    name: Puffer Aussentemperatur 24h
+    unique_id: puffer_aussentemperatur_24h
+    entity_id: sensor.aussentemperatur  # ANPASSEN: dein Außenfühler
+    state_characteristic: average_linear
+    sampling_size: 2000
+    max_age:
+      hours: 24
+
+  # Wärmemenge, Mittel der letzten 60 Minuten: gleicht springende Fühler aus
+  - platform: statistics
+    name: Puffer Wärmemenge geglättet
+    unique_id: puffer_waermemenge_geglaettet
+    entity_id: sensor.puffer_warmemenge
+    state_characteristic: average_linear
+    sampling_size: 5000
+    max_age:
+      minutes: 60
+
+template:
+  - sensor:
+      - name: Puffer Ladestand
+        unique_id: puffer_ladestand
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:storage-tank
+        availability: "{{ has_value('sensor.puffer_mitteltemperatur') }}"
+        state: >
+          {# ANPASSEN: Temperatur für 0 % und 100 %, gleich wie in der Karte #}
+          {% set t_min = 35 %}
+          {% set t_max = 85 %}
+          {% set ns = namespace(summe=0) %}
+          {% set fuehler = state_attr('sensor.puffer_mitteltemperatur', 'entity_id') %}
+          {% for f in fuehler %}
+            {% set anteil = (states(f) | float(0) - t_min) / (t_max - t_min) %}
+            {% set ns.summe = ns.summe + ([0, anteil, 1] | sort)[1] %}
+          {% endfor %}
+          {{ (ns.summe / (fuehler | count) * 100) | round(0) }}
+
+      # Gesamte Wärme im Wasser, gerechnet ab 0 °C. Nur die Änderung ist wichtig.
+      - name: Puffer Wärmemenge
+        unique_id: puffer_waermemenge
+        unit_of_measurement: kWh
+        device_class: energy_storage
+        state_class: measurement
+        availability: "{{ has_value('sensor.puffer_mitteltemperatur') }}"
+        state: >
+          {# ANPASSEN: Gesamtvolumen aller Speicher in Litern #}
+          {% set liter = 2000 %}
+          {{ (states('sensor.puffer_mitteltemperatur') | float * liter * 0.001163) | round(2) }}
+
+  # Zähler: Änderungen ab 1 kWh werden gebucht, kleineres Fühlerrauschen nicht.
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+    sensor:
+      - name: Puffer geladen
+        unique_id: puffer_geladen
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        icon: mdi:fire
+        state: >
+          {% set alt = this.state | float(0) %}
+          {% set ref = this.attributes.get('referenz') %}
+          {% set neu = states('sensor.puffer_warmemenge_geglattet') %}
+          {% set d = neu | float - ref | float if is_number(neu) and is_number(ref) else 0 %}
+          {{ (alt + (d if d >= 1 else 0)) | round(2) }}
+        attributes:
+          referenz: &referenz >
+            {% set ref = this.attributes.get('referenz') %}
+            {% set neu = states('sensor.puffer_warmemenge_geglattet') %}
+            {% if not is_number(neu) %}{{ ref }}
+            {% elif not is_number(ref) or (neu | float - ref | float) | abs >= 1 %}{{ neu }}
+            {% else %}{{ ref }}{% endif %}
+      - name: Puffer entnommen
+        unique_id: puffer_entnommen
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        icon: mdi:radiator
+        state: >
+          {% set alt = this.state | float(0) %}
+          {% set ref = this.attributes.get('referenz') %}
+          {% set neu = states('sensor.puffer_warmemenge_geglattet') %}
+          {% set d = ref | float - neu | float if is_number(neu) and is_number(ref) else 0 %}
+          {{ (alt + (d if d >= 1 else 0)) | round(2) }}
+        attributes:
+          referenz: *referenz
+
+  # Laden/Entladen anhand der Wendepunkte:
+  # Fällt die Wärmemenge 8 kWh unter den Höchststand, begann die Entladung am Höchststand.
+  # Steigt sie 8 kWh über den Tiefststand, begann die Ladung am Tiefststand.
+  # Beginn und Ende werden rückwirkend auf den Wendepunkt gelegt.
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+    variables:
+      schwelle: 8
+      p: sensor.puffer_phase
+      kwh: "{{ states('sensor.puffer_warmemenge') | float(none) }}"
+      prozent: "{{ states('sensor.puffer_ladestand') | float(none) }}"
+      phase: "{{ states(p) if states(p) in ['Laden', 'Entladen'] else 'Entladen' }}"
+      w_kwh: "{{ state_attr(p, 'wendepunkt_kwh') }}"
+      w_zeit: "{{ state_attr(p, 'wendepunkt_zeit') }}"
+      w_prozent: "{{ state_attr(p, 'wendepunkt_prozent') }}"
+      b_kwh: "{{ state_attr(p, 'beginn_kwh') }}"
+      b_zeit: "{{ state_attr(p, 'beginn_zeit') }}"
+      b_prozent: "{{ state_attr(p, 'beginn_prozent') }}"
+      # Abstand vom Wendepunkt, positiv = Gegenrichtung
+      abstand: >
+        {{ none if kwh is none or w_kwh is none
+           else (w_kwh - kwh if phase == 'Laden' else kwh - w_kwh) }}
+      wechsel: "{{ abstand is not none and abstand >= schwelle }}"
+      neu: "{{ kwh is not none and (abstand is none or abstand < 0 or wechsel) }}"
+      # erster Abschnitt nach der Installation ist unvollständig und zählt nicht
+      fertig: "{{ wechsel and b_zeit is not none }}"
+    sensor:
+      - name: Puffer Phase
+        unique_id: puffer_phase
+        icon: "{{ 'mdi:fire' if this.state == 'Laden' else 'mdi:radiator' }}"
+        state: "{{ ('Entladen' if phase == 'Laden' else 'Laden') if wechsel else phase }}"
+        attributes:
+          wendepunkt_kwh: "{{ kwh if neu else w_kwh }}"
+          wendepunkt_zeit: "{{ now().timestamp() if neu else w_zeit }}"
+          wendepunkt_prozent: "{{ prozent if neu else w_prozent }}"
+          beginn_kwh: "{{ w_kwh if wechsel else b_kwh }}"
+          beginn_zeit: "{{ w_zeit if wechsel else b_zeit }}"
+          beginn_prozent: "{{ w_prozent if wechsel else b_prozent }}"
+          # zuletzt abgeschlossener Abschnitt
+          letzter_beginn: "{{ b_zeit if wechsel else this.attributes.get('letzter_beginn') }}"
+          letztes_ende: "{{ w_zeit if wechsel else this.attributes.get('letztes_ende') }}"
+          letzter_ladestand_von: "{{ b_prozent if wechsel else this.attributes.get('letzter_ladestand_von') }}"
+          letzter_ladestand_bis: "{{ w_prozent if wechsel else this.attributes.get('letzter_ladestand_bis') }}"
+          letzte_kwh: "{{ (w_kwh - b_kwh) | abs | round(1) if fertig else this.attributes.get('letzte_kwh') }}"
+      - name: Puffer Phase seit
+        unique_id: puffer_phase_seit
+        device_class: timestamp
+        state: >
+          {% set z = w_zeit if wechsel else b_zeit %}
+          {{ as_datetime(z) if z is not none else none }}
+      - name: Puffer letzte Ladung
+        unique_id: puffer_letzte_ladung
+        unit_of_measurement: kWh
+        icon: mdi:fire
+        state: >
+          {{ (w_kwh - b_kwh) | abs | round(1) if fertig and phase == 'Laden'
+             else this.state | float(none) }}
+      - name: Puffer letzte Ladedauer
+        unique_id: puffer_letzte_ladedauer
+        unit_of_measurement: h
+        device_class: duration
+        state_class: measurement
+        state: >
+          {{ ((w_zeit - b_zeit) / 3600) | round(1) if fertig and phase == 'Laden'
+             else this.state | float(none) }}
+      - name: Puffer letzte Entladung
+        unique_id: puffer_letzte_entladung
+        unit_of_measurement: kWh
+        icon: mdi:radiator
+        state: >
+          {{ (w_kwh - b_kwh) | abs | round(1) if fertig and phase == 'Entladen'
+             else this.state | float(none) }}
+      - name: Puffer letzte Entladedauer
+        unique_id: puffer_letzte_entladedauer
+        unit_of_measurement: h
+        device_class: duration
+        state_class: measurement
+        state: >
+          {{ ((w_zeit - b_zeit) / 3600) | round(1) if fertig and phase == 'Entladen'
+             else this.state | float(none) }}
+
+  # Prognose: Wann ist der Puffer bis auf die eingestellte Reserve entladen?
+  # Grundlage ist das Tempo der laufenden Entladung, am Anfang das der letzten Entladung.
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+      - trigger: state
+        entity_id: input_number.puffer_reserve
+    variables:
+      ladestand: "{{ states('sensor.puffer_ladestand') | float(none) }}"
+      reserve: "{{ states('input_number.puffer_reserve') | float(10) }}"
+      beginn: "{{ state_attr('sensor.puffer_phase', 'beginn_zeit') }}"
+      von: "{{ state_attr('sensor.puffer_phase', 'beginn_prozent') }}"
+      dauer: "{{ (now().timestamp() - beginn) / 3600 if beginn is not none else 0 }}"
+      verbraucht: "{{ von - ladestand if von is not none and ladestand is not none else 0 }}"
+      letzte_kwh: "{{ states('sensor.puffer_letzte_entladung') | float(0) }}"
+      letzte_h: "{{ states('sensor.puffer_letzte_entladedauer') | float(0) }}"
+      # ANPASSEN: kWh je Prozentpunkt = Liter * (t_max - t_min) * 0.001163 / 100
+      kwh_je_prozent: "{{ 2000 * (85 - 35) * 0.001163 / 100 }}"
+      # Prozentpunkte je Stunde
+      tempo: >
+        {% if dauer >= 3 and verbraucht >= 5 or dauer >= 12 and verbraucht > 0 %}{{ verbraucht / dauer }}
+        {% elif letzte_kwh > 0 and letzte_h > 0 %}{{ letzte_kwh / letzte_h / kwh_je_prozent }}
+        {% else %}0{% endif %}
+      stunden: >
+        {{ ([ladestand - reserve, 0] | max) / tempo
+           if ladestand is not none and tempo > 0 and is_state('sensor.puffer_phase', 'Entladen')
+           else none }}
+      # auf Viertelstunden gerundet
+      ziel: "{{ ((now().timestamp() + stunden * 3600) / 900) | round(0) * 900 if stunden is not none else none }}"
+    sensor:
+      - name: Puffer Nachladen
+        unique_id: puffer_nachladen
+        device_class: timestamp
+        icon: mdi:fire-alert
+        state: "{{ as_datetime(ziel) if ziel is not none else none }}"
+        attributes:
+          stunden: "{{ stunden | round(1) if stunden is not none else none }}"
+          prozent_je_stunde: "{{ tempo | round(2) }}"
+      - name: Puffer Nachladen Uhrzeit
+        unique_id: puffer_nachladen_uhrzeit
+        icon: mdi:clock-outline
+        state: >
+          {% if is_state('sensor.puffer_phase', 'Laden') %}Wird geladen
+          {% elif ziel is none %}Noch keine Daten
+          {% elif stunden == 0 %}Jetzt
+          {% else %}{% set z = as_local(as_datetime(ziel)) %}
+            {{ ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][z.weekday()] }} {{ z.strftime('%H:%M') }}
+          {% endif %}
+
+  # Tageswert: Verbrauch bezogen auf die Kälte draußen
+  - triggers:
+      - trigger: time
+        at: "23:59:00"
+    sensor:
+      - name: Puffer Verbrauch je Gradtag
+        unique_id: puffer_verbrauch_je_gradtag
+        unit_of_measurement: kWh/Kd
+        state_class: measurement
+        icon: mdi:home-thermometer
+        # Gradtage = 20 °C minus Außenmittel; über 15 °C ist kein Heiztag
+        state: >
+          {% set aussen = states('sensor.puffer_aussentemperatur_24h') %}
+          {% set kwh = states('sensor.puffer_entnommen_heute') %}
+          {% if is_number(aussen) and is_number(kwh) and aussen | float < 15 %}
+            {{ (kwh | float / (20 - aussen | float)) | round(2) }}
+          {% else %}{{ none }}{% endif %}
+
+# Ab welchem Ladestand nachgeladen werden soll (im Dashboard einstellbar)
+input_number:
+  puffer_reserve:
+    name: Puffer Reserve
+    min: 10
+    max: 50
+    step: 5
+    unit_of_measurement: "%"
+    icon: mdi:battery-low
+
+utility_meter:
+  puffer_geladen_heute:
+    name: Puffer geladen heute
+    unique_id: puffer_geladen_heute
+    source: sensor.puffer_geladen
+    cycle: daily
+  puffer_entnommen_heute:
+    name: Puffer entnommen heute
+    unique_id: puffer_entnommen_heute
+    source: sensor.puffer_entnommen
+    cycle: daily
+
+# Optional: schreibt jede Ladung und Entladung dauerhaft in den Kalender "Heizprotokoll"
+automation:
+  - id: puffer_protokoll
+    alias: Puffer Laden und Entladen protokollieren
+    triggers:
+      - trigger: state
+        entity_id: sensor.puffer_phase
+        from: "Laden"
+        to: "Entladen"
+      - trigger: state
+        entity_id: sensor.puffer_phase
+        from: "Entladen"
+        to: "Laden"
+    conditions:
+      - condition: template
+        value_template: >
+          {{ trigger.to_state.attributes.letzter_beginn is not none
+             and states('calendar.heizprotokoll') not in ['unknown', 'unavailable'] }}
+    actions:
+      - variables:
+          a: "{{ trigger.to_state.attributes }}"
+          stunden: "{{ ((a.letztes_ende - a.letzter_beginn) / 3600) | round(1) }}"
+      - action: calendar.create_event
+        target:
+          entity_id: calendar.heizprotokoll
+        data:
+          summary: "{{ trigger.from_state.state }}: {{ a.letzte_kwh }} kWh in {{ stunden }} h"
+          start_date_time: "{{ as_local(as_datetime(a.letzter_beginn)).isoformat() }}"
+          end_date_time: "{{ as_local(as_datetime(a.letztes_ende)).isoformat() }}"
+          description: >
+            Ladestand {{ a.letzter_ladestand_von }} % auf {{ a.letzter_ladestand_bis }} %,
+            außen (24 h) {{ states('sensor.puffer_aussentemperatur_24h') }} °C
